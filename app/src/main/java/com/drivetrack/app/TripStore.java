@@ -1,19 +1,34 @@
 package com.drivetrack.app;
 import android.content.*;import android.database.*;import android.database.sqlite.*;
 public class TripStore extends SQLiteOpenHelper {
- public TripStore(Context c){super(c,"trips.db",null,5);}
- public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE trips(id INTEGER PRIMARY KEY AUTOINCREMENT,started INTEGER,ended INTEGER,distance REAL,maxspeed REAL,movingms INTEGER,pausedms INTEGER DEFAULT 0,points TEXT,telemetry TEXT,title TEXT,notes TEXT)");db.execSQL("CREATE TABLE fuel(id INTEGER PRIMARY KEY AUTOINCREMENT,filled_at INTEGER NOT NULL,amount_cents INTEGER NOT NULL,litres_milli INTEGER NOT NULL,odometer_km REAL,station TEXT,full_tank INTEGER NOT NULL DEFAULT 0)");}
- public void onUpgrade(SQLiteDatabase db,int a,int b){if(a<2)db.execSQL("ALTER TABLE trips ADD COLUMN pausedms INTEGER DEFAULT 0");if(a<3)db.execSQL("ALTER TABLE trips ADD COLUMN telemetry TEXT");if(a<4){db.execSQL("ALTER TABLE trips ADD COLUMN title TEXT");db.execSQL("ALTER TABLE trips ADD COLUMN notes TEXT");}if(a<5)db.execSQL("CREATE TABLE IF NOT EXISTS fuel(id INTEGER PRIMARY KEY AUTOINCREMENT,filled_at INTEGER NOT NULL,amount_cents INTEGER NOT NULL,litres_milli INTEGER NOT NULL,odometer_km REAL,station TEXT,full_tank INTEGER NOT NULL DEFAULT 0)");}
+ public TripStore(Context c){super(c,"trips.db",null,6);}
+ public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE trips(id INTEGER PRIMARY KEY AUTOINCREMENT,started INTEGER,ended INTEGER,distance REAL,maxspeed REAL,movingms INTEGER,pausedms INTEGER DEFAULT 0,points TEXT,telemetry TEXT,title TEXT,notes TEXT)");db.execSQL("CREATE TABLE fuel(id INTEGER PRIMARY KEY AUTOINCREMENT,filled_at INTEGER NOT NULL,amount_cents INTEGER NOT NULL,litres_milli INTEGER NOT NULL,odometer_km REAL,station TEXT,full_tank INTEGER NOT NULL DEFAULT 0,pre_fill_level TEXT NOT NULL DEFAULT 'Unknown')");}
+ public void onUpgrade(SQLiteDatabase db,int a,int b){if(a<2)db.execSQL("ALTER TABLE trips ADD COLUMN pausedms INTEGER DEFAULT 0");if(a<3)db.execSQL("ALTER TABLE trips ADD COLUMN telemetry TEXT");if(a<4){db.execSQL("ALTER TABLE trips ADD COLUMN title TEXT");db.execSQL("ALTER TABLE trips ADD COLUMN notes TEXT");}if(a<5)db.execSQL("CREATE TABLE IF NOT EXISTS fuel(id INTEGER PRIMARY KEY AUTOINCREMENT,filled_at INTEGER NOT NULL,amount_cents INTEGER NOT NULL,litres_milli INTEGER NOT NULL,odometer_km REAL,station TEXT,full_tank INTEGER NOT NULL DEFAULT 0)");
+  if(a<6)db.execSQL("ALTER TABLE fuel ADD COLUMN pre_fill_level TEXT NOT NULL DEFAULT 'Unknown'");}
  public void save(long start,long end,double distance,double max,long moving,long paused,String points,String telemetry){ContentValues v=new ContentValues();v.put("started",start);v.put("ended",end);v.put("distance",distance);v.put("maxspeed",max);v.put("movingms",moving);v.put("pausedms",paused);v.put("points",points);v.put("telemetry",telemetry);getWritableDatabase().insert("trips",null,v);}
  public Cursor all(){return getReadableDatabase().rawQuery("SELECT * FROM trips ORDER BY started DESC",null);}
  public Cursor one(long id){return getReadableDatabase().rawQuery("SELECT * FROM trips WHERE id=?",new String[]{String.valueOf(id)});}
- public long addFuel(long filledAt,long cents,long milliLitres,Double odometer,String station,boolean full){
+ public static String validPreFillLevel(String value){
+  if(value==null)return "Unknown";
+  for(String allowed:new String[]{"Empty","1/4","1/2","3/4","Full","Unknown"})
+   if(allowed.equals(value))return value;
+  return "Unknown";
+ }
+ private ContentValues fuelValues(long filledAt,long cents,long milliLitres,Double odometer,String station,boolean full,String preFill){
   if(filledAt<=0||cents<=0||milliLitres<=0)throw new IllegalArgumentException("Date, cost and litres must be positive");
-  ContentValues v=new ContentValues();v.put("filled_at",filledAt);v.put("amount_cents",cents);v.put("litres_milli",milliLitres);
+  ContentValues v=new ContentValues();
+  v.put("filled_at",filledAt);v.put("amount_cents",cents);v.put("litres_milli",milliLitres);
   if(odometer!=null)v.put("odometer_km",odometer);else v.putNull("odometer_km");
   v.put("station",station==null?"":station.trim());v.put("full_tank",full?1:0);
-  return getWritableDatabase().insertOrThrow("fuel",null,v);
+  v.put("pre_fill_level",validPreFillLevel(preFill));return v;
  }
+ public long addFuel(long filledAt,long cents,long milliLitres,Double odometer,String station,boolean full,String preFill){
+  return getWritableDatabase().insertOrThrow("fuel",null,fuelValues(filledAt,cents,milliLitres,odometer,station,full,preFill));
+ }
+ public boolean updateFuel(long id,long filledAt,long cents,long milliLitres,Double odometer,String station,boolean full,String preFill){
+  return getWritableDatabase().update("fuel",fuelValues(filledAt,cents,milliLitres,odometer,station,full,preFill),"id=?",new String[]{String.valueOf(id)})==1;
+ }
+ public Cursor fuelOne(long id){return getReadableDatabase().rawQuery("SELECT * FROM fuel WHERE id=?",new String[]{String.valueOf(id)});}
  public Cursor fuelAll(){return getReadableDatabase().rawQuery("SELECT * FROM fuel ORDER BY filled_at DESC,id DESC",null);}
  public void deleteFuel(long id){getWritableDatabase().delete("fuel","id=?",new String[]{String.valueOf(id)});}
 
@@ -41,11 +56,11 @@ public class TripStore extends SQLiteOpenHelper {
   org.json.JSONArray fuelEntries=new org.json.JSONArray();
   try(Cursor c=fuelAll()){while(c.moveToNext()){
    org.json.JSONObject e=new org.json.JSONObject();
-   for(String key:new String[]{"id","filled_at","amount_cents","litres_milli","odometer_km","station","full_tank"}){
+   for(String key:new String[]{"id","filled_at","amount_cents","litres_milli","odometer_km","station","full_tank","pre_fill_level"}){
     int col=c.getColumnIndexOrThrow(key);
     if(c.isNull(col))e.put(key,org.json.JSONObject.NULL);
     else if(key.equals("odometer_km"))e.put(key,c.getDouble(col));
-    else if(key.equals("station"))e.put(key,c.getString(col));
+    else if(key.equals("station")||key.equals("pre_fill_level"))e.put(key,c.getString(col));
     else e.put(key,c.getLong(col));
    }fuelEntries.put(e);
   }}
@@ -105,19 +120,28 @@ public class TripStore extends SQLiteOpenHelper {
       try(Cursor tables=source.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='fuel'",null)){
        hasFuelTable=tables.moveToFirst();
       }
-      if(hasFuelTable)try(Cursor fuel=source.rawQuery("SELECT filled_at,amount_cents,litres_milli,odometer_km,station,full_tank FROM fuel ORDER BY filled_at",null)){
-       while(fuel.moveToNext()){
-        long when=fuel.getLong(0),cents=fuel.getLong(1),millilitres=fuel.getLong(2);
-        if(when<=0||cents<=0||millilitres<=0)continue;
-        String station=fuel.getString(4);
-        String[] args={String.valueOf(when),String.valueOf(cents),String.valueOf(millilitres),station==null?"":station};
-        try(Cursor duplicate=destination.rawQuery("SELECT 1 FROM fuel WHERE filled_at=? AND amount_cents=? AND litres_milli=? AND COALESCE(station,'')=? LIMIT 1",args)){
-         if(duplicate.moveToFirst())continue;
+      if(hasFuelTable){
+       boolean sourceHasLevel=false;
+       try(Cursor cols=source.rawQuery("PRAGMA table_info(fuel)",null)){
+        while(cols.moveToNext())if("pre_fill_level".equals(cols.getString(1)))sourceHasLevel=true;
+       }
+       String query="SELECT filled_at,amount_cents,litres_milli,odometer_km,station,full_tank"+(sourceHasLevel?",pre_fill_level":"")+
+         " FROM fuel ORDER BY filled_at";
+       try(Cursor fuel=source.rawQuery(query,null)){
+        while(fuel.moveToNext()){
+         long when=fuel.getLong(0),cents=fuel.getLong(1),millilitres=fuel.getLong(2);
+         if(when<=0||cents<=0||millilitres<=0)continue;
+         String station=fuel.getString(4),preFill=sourceHasLevel?fuel.getString(6):"Unknown";
+         String[] args={String.valueOf(when),String.valueOf(cents),String.valueOf(millilitres),station==null?"":station};
+         try(Cursor duplicate=destination.rawQuery("SELECT 1 FROM fuel WHERE filled_at=? AND amount_cents=? AND litres_milli=? AND COALESCE(station,'')=? LIMIT 1",args)){
+          if(duplicate.moveToFirst())continue;
+         }
+         ContentValues fv=new ContentValues();fv.put("filled_at",when);fv.put("amount_cents",cents);fv.put("litres_milli",millilitres);
+         if(fuel.isNull(3))fv.putNull("odometer_km");else fv.put("odometer_km",fuel.getDouble(3));
+         fv.put("station",station);fv.put("full_tank",fuel.getInt(5));
+         fv.put("pre_fill_level",validPreFillLevel(preFill));
+         destination.insertOrThrow("fuel",null,fv);
         }
-        ContentValues fv=new ContentValues();fv.put("filled_at",when);fv.put("amount_cents",cents);fv.put("litres_milli",millilitres);
-        if(fuel.isNull(3))fv.putNull("odometer_km");else fv.put("odometer_km",fuel.getDouble(3));
-        fv.put("station",station);fv.put("full_tank",fuel.getInt(5));
-        destination.insertOrThrow("fuel",null,fv);
        }
       }
       destination.setTransactionSuccessful();
