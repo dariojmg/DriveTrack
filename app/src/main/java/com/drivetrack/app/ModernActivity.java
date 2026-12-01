@@ -861,6 +861,7 @@ public class ModernActivity extends MainActivity {
    if(economy==null)block(body,label("Add two full-tank odometer readings to calculate fuel efficiency and cost per kilometre.",12,muted),-2,12);
    else twoStats(body,"CONSUMPTION",String.format(Locale.getDefault(),"%.1f L/100km",economy[0]),"FUEL COST / KM",String.format(Locale.getDefault(),"€%.3f",economy[1]));
   }
+  showFuelDistanceComparison(body);
   headerSmall(body,"Speed insights","Speed samples from your recorded journeys");
   ArrayList<Float> journeyAverages=new ArrayList<>();float[] speedBuckets=new float[6];
   int reviewCount=0,unavailableCount=0;
@@ -1228,6 +1229,77 @@ public class ModernActivity extends MainActivity {
   LinearLayout.LayoutParams nameParams=new LinearLayout.LayoutParams(-1,px(23));nameParams.topMargin=px(5);
   tile.addView(name,nameParams);return tile;
  }
+ // Purchase totals and GPS-recorded kilometres are intentionally separate:
+ // the app may not record every drive, and a purchase doesn't equal fuel consumed that month.
+ void showFuelDistanceComparison(LinearLayout parent){
+  final int months=6;
+  Calendar today=Calendar.getInstance();
+  today.set(Calendar.DAY_OF_MONTH,1);today.set(Calendar.HOUR_OF_DAY,0);
+  today.set(Calendar.MINUTE,0);today.set(Calendar.SECOND,0);today.set(Calendar.MILLISECOND,0);
+  Calendar first=(Calendar)today.clone();first.add(Calendar.MONTH,-(months-1));
+  long since=first.getTimeInMillis(),until=System.currentTimeMillis();
+  long[] costs=new long[months];double[] kms=new double[months];int[] fillCount=new int[months],tripCount=new int[months];
+  long totalFuel=0;double totalDistance=0;int recordedFills=0,recordedTrips=0;
+  try(TripStore db=new TripStore(this)){
+   try(Cursor fuel=db.fuelAll()){
+    while(fuel.moveToNext()){
+     long at=fuel.getLong(fuel.getColumnIndexOrThrow("filled_at"));
+     int index=monthIndex(at,first);
+     if(index<0||index>=months||at>until)continue;
+     long cents=fuel.getLong(fuel.getColumnIndexOrThrow("amount_cents"));
+     costs[index]+=cents;fillCount[index]++;totalFuel+=cents;recordedFills++;
+    }
+   }
+   try(Cursor trips=db.all()){
+    while(trips.moveToNext()){
+     long at=trips.getLong(trips.getColumnIndexOrThrow("started"));
+     int index=monthIndex(at,first);
+     if(index<0||index>=months||at>until)continue;
+     double distance=Math.max(0,trips.getDouble(trips.getColumnIndexOrThrow("distance"))/1000d);
+     kms[index]+=distance;tripCount[index]++;totalDistance+=distance;recordedTrips++;
+    }
+   }
+  }catch(Exception e){
+   block(parent,label("Monthly comparison unavailable: "+e.getMessage(),12,muted),-2,10);return;
+  }
+  sectionLabel(parent,"PETROL SPENDING VS RECORDED DRIVING");
+  block(parent,label("Last 6 calendar months · purchases and GPS journeys",12,muted),-2,13);
+  twoStats(parent,"PETROL PURCHASED",euro(totalFuel),"GPS-TRACKED",String.format(Locale.getDefault(),"%.1f km",totalDistance));
+  if(recordedFills==0&&recordedTrips==0){
+   block(parent,label("Monthly comparisons appear after you save fill-ups or record journeys.",12,muted),-2,12);return;
+  }
+  double maxKm=1;long maxCost=1;
+  for(int i=0;i<months;i++){maxCost=Math.max(maxCost,costs[i]);maxKm=Math.max(maxKm,kms[i]);}
+  SimpleDateFormat monthLabel=new SimpleDateFormat("MMM yyyy",Locale.getDefault());
+  for(int i=months-1;i>=0;i--){
+   Calendar date=(Calendar)first.clone();date.add(Calendar.MONTH,i);
+   LinearLayout card=vertical();card.setPadding(px(13),px(11),px(13),px(12));card.setBackground(round(surface,13));
+   TextView heading=label(monthLabel.format(date.getTime()),14,0xfff0f7fa);heading.setTypeface(null,1);block(card,heading,-2,9);
+   fuelComparisonBar(card,"Petrol paid",fillCount[i]>0?euro(costs[i]):"No fill-ups",maxCost==0?0:costs[i]/(double)maxCost,0xff20bdad);
+   fuelComparisonBar(card,"GPS journeys",tripCount[i]>0?String.format(Locale.getDefault(),"%.1f km",kms[i]):"No recorded trips",kms[i]/maxKm,0xff75a9e3);
+   block(parent,card,-2,8);
+  }
+  block(parent,label("Bars use separate scales. Spending is recorded on purchase dates; kilometres include only drives tracked in DriveTrack. These figures do not represent actual monthly fuel consumption or an accurate cost per kilometre.",12,muted),-2,15);
+ }
+ int monthIndex(long epoch,Calendar start){
+  Calendar when=Calendar.getInstance();when.setTimeInMillis(epoch);
+  return (when.get(Calendar.YEAR)-start.get(Calendar.YEAR))*12+
+    when.get(Calendar.MONTH)-start.get(Calendar.MONTH);
+ }
+ void fuelComparisonBar(LinearLayout holder,String metric,String value,double fraction,int tint){
+  LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
+  TextView metricLabel=label(metric,12,muted);line.addView(metricLabel,new LinearLayout.LayoutParams(0,-2,1));
+  TextView amount=label(value,13,0xfff3f8fa);amount.setTypeface(null,1);line.addView(amount,new LinearLayout.LayoutParams(-2,-2));
+  block(holder,line,-2,7);
+  android.widget.FrameLayout bar=new android.widget.FrameLayout(this);bar.setBackground(round(0xff263c4b,5));
+  View fill=new View(this);fill.setBackground(round(tint,5));
+  android.widget.FrameLayout.LayoutParams params=new android.widget.FrameLayout.LayoutParams(-1,-1);
+  bar.addView(fill,params);
+  final double fillFraction=Math.max(0,Math.min(1,fraction));
+  bar.post(()->{android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)fill.getLayoutParams();
+   lp.width=(int)Math.round(bar.getWidth()*fillFraction);fill.setLayoutParams(lp);});
+  block(holder,bar,px(7),10);
+ }
  void showFuel(){
   screen=7;init("Fuel");headerSmall(body,"Fuel Tracker","Petrol purchases and running costs");
   long allCents=0,allMilli=0,monthCents=0;int entries=0;
@@ -1251,6 +1323,7 @@ public class ModernActivity extends MainActivity {
   Button add=button("＋  Add petrol fill-up",0xff087f79);block(body,add,px(58),14);
   add.setOnClickListener(v->showFuelEntry());
   block(body,label("Enter cost and litres to start. Odometer is optional; fuel efficiency becomes available with full-to-full readings.",12,muted),-2,17);
+  showFuelDistanceComparison(body);
   sectionLabel(body,"FILL-UP HISTORY");
   if(entries==0)block(body,label("No petrol fill-ups recorded yet. Add your first one above.",14,muted),-2,12);
   try(TripStore db=new TripStore(this);Cursor c=db.fuelAll()){
