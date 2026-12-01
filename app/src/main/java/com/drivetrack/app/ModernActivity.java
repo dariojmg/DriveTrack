@@ -1233,14 +1233,20 @@ public class ModernActivity extends MainActivity {
     long time=c.getLong(c.getColumnIndexOrThrow("filled_at"));
     String station=c.getString(c.getColumnIndexOrThrow("station"));
     boolean full=c.getInt(c.getColumnIndexOrThrow("full_tank"))==1;
+    String level=TripStore.validPreFillLevel(c.getString(c.getColumnIndexOrThrow("pre_fill_level")));
     String ode=c.isNull(c.getColumnIndexOrThrow("odometer_km"))?"":String.format(Locale.getDefault()," · %.0f km",c.getDouble(c.getColumnIndexOrThrow("odometer_km")));
     LinearLayout card=vertical();card.setPadding(px(15),px(13),px(15),px(13));card.setBackground(round(surface,14));
     String title=(station==null||station.trim().isEmpty()?"Petrol fill-up":station);
     TextView heading=label(title+"     "+euro(cost),16,-1);heading.setTypeface(null,1);block(card,heading,-2,5);
     block(card,label(df.format(new Date(time))+" · "+litreAmount(litres)+" · "+String.format(Locale.getDefault(),"€%.3f/L",cost*10d/litres),12,muted),-2,5);
-    block(card,label((full?"Full tank":"Partial fill")+ode,12,0xff91d6cf),-2,0);
+    block(card,label("Before: "+level+" · After: "+(full?"Full tank":"Partial fill")+ode,12,0xff91d6cf),-2,0);
     block(body,card,-2,9);
-    card.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Delete fuel entry?")
+    card.setContentDescription("Edit "+title+" fuel fill-up");
+    card.setOnClickListener(v->showFuelEntry(id));
+    Button edit=button("Edit fill-up",surface);block(card,edit,px(42),5);
+    edit.setOnClickListener(v->showFuelEntry(id));
+    Button delete=button("Delete",surface);block(card,delete,px(42),0);
+    delete.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Delete fuel entry?")
       .setMessage(title+" · "+df.format(new Date(time))+" · "+euro(cost)+"\n\nThis cannot be undone.")
       .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{
        try(TripStore store=new TripStore(this)){store.deleteFuel(id);}showFuel();
@@ -1248,9 +1254,24 @@ public class ModernActivity extends MainActivity {
    }
   }catch(Exception ignored){}
  }
- void showFuelEntry(){
-  screen=8;init("Fuel entry");headerSmall(body,"New fill-up","Just a few details — you can finish in seconds");
+ void showFuelEntry(){showFuelEntry(-1);}
+ void showFuelEntry(long editId){
+  screen=8;init("Fuel entry");headerSmall(body,editId>0?"Edit fill-up":"New fill-up",editId>0?"Update your petrol purchase":"Just a few details — you can finish in seconds");
   final Calendar chosen=Calendar.getInstance();
+  long previousCost=0,previousLitres=0;
+  Double previousOdometer=null;String previousStation="",previousLevel="Unknown";boolean previousFull=true;
+  if(editId>0){
+   try(TripStore db=new TripStore(this);Cursor c=db.fuelOne(editId)){
+    if(!c.moveToFirst()){showFuel();return;}
+    chosen.setTimeInMillis(c.getLong(c.getColumnIndexOrThrow("filled_at")));
+    previousCost=c.getLong(c.getColumnIndexOrThrow("amount_cents"));
+    previousLitres=c.getLong(c.getColumnIndexOrThrow("litres_milli"));
+    if(!c.isNull(c.getColumnIndexOrThrow("odometer_km")))previousOdometer=c.getDouble(c.getColumnIndexOrThrow("odometer_km"));
+    previousStation=c.getString(c.getColumnIndexOrThrow("station"));
+    previousLevel=c.getString(c.getColumnIndexOrThrow("pre_fill_level"));
+    previousFull=c.getInt(c.getColumnIndexOrThrow("full_tank"))==1;
+   }
+  }
   SimpleDateFormat df=new SimpleDateFormat("EEE, d MMM yyyy",Locale.getDefault());
   Button date=button(df.format(chosen.getTime()),surface);
   block(body,label("DATE",12,muted),-2,5);block(body,date,px(50),12);
@@ -1258,7 +1279,8 @@ public class ModernActivity extends MainActivity {
    chosen.set(Calendar.YEAR,y);chosen.set(Calendar.MONTH,m);chosen.set(Calendar.DAY_OF_MONTH,d);
    date.setText(df.format(chosen.getTime()));
   },chosen.get(Calendar.YEAR),chosen.get(Calendar.MONTH),chosen.get(Calendar.DAY_OF_MONTH)).show());
-  EditText total=fuelInput("e.g. 50.00","",true),volume=fuelInput("e.g. 30.00","",true);
+  EditText total=fuelInput("e.g. 50.00",editId>0?String.format(Locale.ROOT,"%.2f",previousCost/100d):"",true),
+   volume=fuelInput("e.g. 30.00",editId>0?String.format(Locale.ROOT,"%.3f",previousLitres/1000d):"",true);
   fuelField(body,"TOTAL PAID (€)",total);fuelField(body,"LITRES PURCHASED",volume);
   TextView price=label("Price per litre will calculate automatically",13,0xff7fe7d6);block(body,price,-2,15);
   android.text.TextWatcher watcher=new android.text.TextWatcher(){
@@ -1271,16 +1293,27 @@ public class ModernActivity extends MainActivity {
    public void afterTextChanged(android.text.Editable s){}
   };
   total.addTextChangedListener(watcher);volume.addTextChangedListener(watcher);
-  EditText odo=fuelInput("Optional, e.g. 125000","",true);fuelField(body,"ODOMETER (KM) · OPTIONAL",odo);
+  EditText odo=fuelInput("Optional, e.g. 125000",previousOdometer==null?"":String.format(Locale.ROOT,"%.1f",previousOdometer),true);fuelField(body,"ODOMETER (KM) · OPTIONAL",odo);
   AutoCompleteTextView station=new AutoCompleteTextView(this);
   station.setSingleLine(true);station.setTextSize(16);station.setTextColor(-1);station.setHintTextColor(muted);
   station.setHint("Tesco, Circle K, Applegreen...");
+  if(previousStation!=null)station.setText(previousStation);
   station.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,new String[]{"Tesco","Circle K","Applegreen","Maxol","Inver","Emo","Texaco","Other"}));
   station.setThreshold(1);station.setBackground(round(surface,12));station.setPadding(px(14),px(11),px(14),px(11));
   fuelField(body,"PETROL STATION · OPTIONAL",station);
-  CheckBox full=new CheckBox(this);full.setText("Filled tank completely");full.setChecked(true);full.setTextColor(-1);
+  final String[] fuelLevels={"Unknown","Empty","1/4","1/2","3/4","Full"};
+  android.widget.Spinner preFill=new android.widget.Spinner(this);
+  ArrayAdapter<String> levelAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,fuelLevels);
+  levelAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+  preFill.setAdapter(levelAdapter);preFill.setBackground(round(surface,12));
+  preFill.setPadding(px(12),0,px(12),0);
+  String initialLevel=TripStore.validPreFillLevel(previousLevel);
+  for(int j=0;j<fuelLevels.length;j++)if(fuelLevels[j].equals(initialLevel)){preFill.setSelection(j);break;}
+  fuelField(body,"FUEL LEVEL BEFORE FILLING · OPTIONAL",preFill);
+  block(body,label("Your dashboard fuel gauge before adding petrol. Unknown is fine. Separate from whether the tank was filled completely.",12,muted),-2,11);
+  CheckBox full=new CheckBox(this);full.setText("Filled tank completely AFTER filling");full.setChecked(previousFull);full.setTextColor(-1);
   block(body,full,px(56),11);
-  Button save=button("Save fill-up",0xff087f79);block(body,save,px(56),10);
+  Button save=button(editId>0?"Save changes":"Save fill-up",0xff087f79);block(body,save,px(56),10);
   block(body,label("Entries stay on your device. Recorded fuel totals are actual purchases; driving-cost estimates require more data.",12,muted),-2,16);
   save.setOnClickListener(v->{
    try{
@@ -1298,8 +1331,14 @@ public class ModernActivity extends MainActivity {
      throw new IllegalArgumentException("Please check the odometer reading");
     if(chosen.getTimeInMillis()>System.currentTimeMillis()+86400000L)
      throw new IllegalArgumentException("Fill-up date cannot be in the future");
-    try(TripStore db=new TripStore(this)){db.addFuel(chosen.getTimeInMillis(),cents,milli,distance,station.getText().toString(),full.isChecked());}
-    Toast.makeText(this,"Fuel fill-up saved",Toast.LENGTH_SHORT).show();showFuel();
+    try(TripStore db=new TripStore(this)){
+     String level=String.valueOf(preFill.getSelectedItem());
+     if(editId>0){
+      if(!db.updateFuel(editId,chosen.getTimeInMillis(),cents,milli,distance,station.getText().toString(),full.isChecked(),level))
+       throw new IllegalStateException("Could not find fill-up to update");
+     }else db.addFuel(chosen.getTimeInMillis(),cents,milli,distance,station.getText().toString(),full.isChecked(),level);
+    }
+    Toast.makeText(this,editId>0?"Fuel entry updated":"Fuel fill-up saved",Toast.LENGTH_SHORT).show();showFuel();
    }catch(Exception e){new AlertDialog.Builder(this).setTitle("Check the fill-up").setMessage(e.getMessage()).setPositiveButton("OK",null).show();}
   });
  }
