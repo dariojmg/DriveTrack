@@ -13,8 +13,8 @@ android {
         applicationId 'com.drivetrack.app'
         minSdk 26
         targetSdk 35
-        versionCode 52
-        versionName '2.6.5-beta'
+        versionCode 53
+        versionName '2.6.6-beta'
     }
     buildFeatures { buildConfig true }
     signingConfigs {

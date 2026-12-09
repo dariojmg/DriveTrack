@@ -403,12 +403,12 @@ public class ModernActivity extends MainActivity {
     +"<body><div id='m'></div><script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>"
     +"<script>try{var m=L.map('m',{zoomControl:false,dragging:false,touchZoom:false,scrollWheelZoom:false,attributionControl:true});m.attributionControl.setPrefix(false);"
     +"L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'&copy; OpenStreetMap contributors'}).addTo(m);"
-    +"var route=L.polyline([],{color:'#09ded0',weight:5,opacity:1}).addTo(m);"
+    +RouteGaps.JS+"var gaps=L.layerGroup().addTo(m);var route=L.polyline([],{color:'#09ded0',weight:5,opacity:1}).addTo(m);"
     +"var dot=L.circleMarker([53.03,-7.3],{radius:7,color:'#ffffff',weight:2,fillColor:'#09ded0',fillOpacity:1});"
     +"var shown=null,hasCentred=false;"
     +"window.showRoute=function(points,speed){if(!Array.isArray(points)||!points.length)return;"
     +"var clean=points.filter(p=>Array.isArray(p)&&p.length>=2&&Number.isFinite(p[0])&&Number.isFinite(p[1]));"
-    +"if(!clean.length)return;route.setLatLngs(clean);var latest=L.latLng(clean[clean.length-1]);"
+    +"if(!clean.length)return;route.setLatLngs(splitRoute(clean));gapMarkers(clean,m,gaps);var latest=L.latLng(clean[clean.length-1]);"
     +"if(!shown||!(Number.isFinite(speed)&&speed<1.2&&shown.distanceTo(latest)<8))shown=latest;"
     +"dot.setLatLng(shown);if(!m.hasLayer(dot))dot.addTo(m);m.invalidateSize();"
     +"var z=15;var offset=m.getSize().y*"+(routeFirst?"0":"0.16")+";"
@@ -518,7 +518,7 @@ public class ModernActivity extends MainActivity {
    if(gauge!=null)gauge.invalidate();
    if(mapModeSpeed!=null)mapModeSpeed.setText(Math.round(TrackingService.visibleSpeed()*(miles?2.236936:3.6))+(miles?" mph":" km/h"));
    if(mapPending!=null){
-    boolean fix=TrackingService.lastFixTime>0&&System.currentTimeMillis()-TrackingService.lastFixTime<12000;
+    boolean fix=TrackingService.lastFixTime>0&&System.currentTimeMillis()-TrackingService.lastFixTime<5000;
     mapPending.setVisibility(fix?View.GONE:View.VISIBLE);
     if(!fix)mapPending.setText(!TrackingService.gpsIssue.isEmpty()?TrackingService.gpsIssue:TrackingService.lastFixTime>0?
       "GPS signal lost · Waiting for accurate coordinates":
@@ -942,13 +942,13 @@ public class ModernActivity extends MainActivity {
    +"<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script><script>"
    +"var pts="+track.toString()+";var m=L.map('map');m.attributionControl.setPrefix(false);"
    +"L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:18}).addTo(m);"
-   +"var ll=pts.map(p=>[p[0],p[1]]);var full=L.polyline(ll,{color:'#526d72',weight:4}).addTo(m);"
+   +RouteGaps.JS+"var ll=pts.map(p=>[p[0],p[1]]);var full=L.polyline(splitRoute(pts),{color:'#526d72',weight:4}).addTo(m);gapMarkers(pts,m,L.layerGroup().addTo(m));"
    +"var done=L.polyline([],{color:'#09ded0',weight:5}).addTo(m);"
    +"var dot=L.circleMarker(ll[0],{radius:8,color:'#ffffff',weight:2,fillColor:'#09ded0',fillOpacity:1}).addTo(m);"
    +"m.fitBounds(full.getBounds(),{padding:[24,24],maxZoom:16});"
    +"window.replayAt=function(f){var n=Math.max(0,Math.min(ll.length-1,Math.floor(f*(ll.length-1))));"
    +"if(pts[0].length>=3){var start=pts[0][2],end=pts[pts.length-1][2],target=start+f*(end-start);n=0;while(n+1<pts.length&&pts[n+1][2]<=target)n++;}"
-   +"done.setLatLngs(ll.slice(0,n+1));dot.setLatLng(ll[n]);};window.replayAt(0);"
+   +"done.setLatLngs(splitRoute(pts.slice(0,n+1)));dot.setLatLng(ll[n]);};window.replayAt(0);"
    +"</script></body></html>";
   replayMap.loadDataWithBaseURL("https://appassets.androidplatform.net/",html,"text/html","UTF-8",null);
 
@@ -1145,7 +1145,7 @@ public class ModernActivity extends MainActivity {
     for(int i=0;i<coords.length();i++){JSONArray p=coords.getJSONArray(i);
      float x=(float)(px(10)+(w-px(20))*((p.getDouble(1)-minLon)*Math.cos(Math.toRadians((maxLat+minLat)/2))/lonStretch));
      float y=(float)(px(10)+(h-px(20))*(1-(p.getDouble(0)-minLat)/latSpan));
-     if(i==0){path.moveTo(x,y);firstX=x;firstY=y;}else path.lineTo(x,y);lastX=x;lastY=y;}
+     if(i==0){path.moveTo(x,y);firstX=x;firstY=y;}else if(RouteGaps.gap(coords.optJSONArray(i-1),p))path.moveTo(x,y);else path.lineTo(x,y);lastX=x;lastY=y;}
     pen.setStrokeWidth(px(3));pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);pen.setColor(accent);canvas.drawPath(path,pen);
     pen.setStyle(Paint.Style.FILL);pen.setColor(0xff61e8cc);canvas.drawCircle(firstX,firstY,px(4),pen);
     pen.setColor(0xfff9a1a9);canvas.drawCircle(lastX,lastY,px(4),pen);pen.setStyle(Paint.Style.STROKE);

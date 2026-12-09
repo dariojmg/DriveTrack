@@ -222,7 +222,7 @@ public class MainActivity extends Activity {
     +"<body><div id='map'></div><script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script><script>"
     +"const coords="+pts.toString()+";const map=L.map('map');"
     +"L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);"
-    +"let line=L.polyline(coords,{color:'#11decf',weight:5}).addTo(map);"
+    +RouteGaps.JS+"let line=L.polyline(splitRoute(coords),{color:'#11decf',weight:5}).addTo(map);gapMarkers(coords,map,L.layerGroup().addTo(map));"
     +"L.circleMarker(coords[0],{color:'#00ddb3',fillColor:'#00ddb3',fillOpacity:1,radius:8}).addTo(map);"
     +"L.circleMarker(coords[coords.length-1],{color:'#ff536b',fillColor:'#ff536b',fillOpacity:1,radius:8}).addTo(map);"
     +"map.fitBounds(line.getBounds(),{padding:[20,20]});"
@@ -288,7 +288,7 @@ public class MainActivity extends Activity {
     double scale=Math.min((getWidth()-dp(40))/lonSpan,(getHeight()-dp(40))/latSpan);
     Path path=new Path();for(int i=0;i<pts.length();i++){JSONArray a=pts.getJSONArray(i);
      float x=(float)(dp(20)+(a.getDouble(1)-minLo)*scale),y=(float)(getHeight()-dp(20)-(a.getDouble(0)-minLa)*scale);
-     if(i==0)path.moveTo(x,y);else path.lineTo(x,y);
+     if(i==0||RouteGaps.gap(pts.optJSONArray(i-1),a))path.moveTo(x,y);else path.lineTo(x,y);
     }
     p.setColor(0xff28a4ff);p.setStrokeWidth(dp(4));p.setStyle(Paint.Style.STROKE);c.drawPath(path,p);
     p.setStyle(Paint.Style.FILL);p.setColor(teal);JSONArray a=pts.getJSONArray(0);

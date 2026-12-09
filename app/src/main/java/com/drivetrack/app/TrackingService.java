@@ -71,11 +71,14 @@ public class TrackingService extends Service implements LocationListener {
   accuracy=p.hasAccuracy()?p.getAccuracy():999;
   if(accuracy>35){rejectedFixes++;return;}
   long now=p.getElapsedRealtimeNanos()/1000000L;
+  boolean afterPause=last==null&&points.length()>0;
+  boolean afterGap=lastAt>0&&now-lastAt>RouteGaps.LIMIT_MS;
   double rawSpeed=p.hasSpeed()?Math.max(0,p.getSpeed()):0;
   speedAccuracy=Build.VERSION.SDK_INT>=26&&p.hasSpeedAccuracy()?p.getSpeedAccuracyMetersPerSecond():Float.NaN;
   if(p.hasSpeed()&&!Float.isNaN(speedAccuracy)&&speedAccuracy>5.0f){rejectedFixes++;filterMode="uncertain speed";return;}
   double speed=rawSpeed;
   if(rawSpeed>65){rejectedFixes++;return;}
+  if(afterGap){last=null;lastAt=0;previousValidSpeed=-1;positionAnchor=null;positionAnchorAt=0;positionSpeed=Double.NaN;speedMismatchSamples=0;decelerationStreak=0;brakingGraceUntil=0;}
   if(previousValidSpeed>=0&&lastAt>0){
    double seconds=Math.max(.2,(now-lastAt)/1000.0);
    if(Math.abs(rawSpeed-previousValidSpeed)>Math.max(7,6*seconds)){rejectedFixes++;return;}
@@ -97,7 +100,7 @@ public class TrackingService extends Service implements LocationListener {
   }
   boolean brakingGrace=brakingGraceUntil>now&&rawSpeed<=Math.max(1,previousValidSpeed);
   if(last!=null){long dt=now-lastAt;float d=last.distanceTo(p);double inferred=dt>0?d/(dt/1000.0):999;
-   if(dt>0&&dt<30000&&inferred<65&&d>Math.max(3,accuracy*.35)){
+   if(dt>0&&dt<=RouteGaps.LIMIT_MS&&inferred<65&&d>Math.max(3,accuracy*.35)){
     distance+=d;if(speed>0.8)movingMs+=dt;
    }
   }
@@ -152,7 +155,7 @@ public class TrackingService extends Service implements LocationListener {
   }catch(Exception ignored){}
   last=p;lastAt=now;lastFixTime=System.currentTimeMillis();
   locationText=String.format(java.util.Locale.US,"%.5f, %.5f",p.getLatitude(),p.getLongitude());
-  try { JSONArray pair=new JSONArray();pair.put(p.getLatitude());pair.put(p.getLongitude());pair.put(System.currentTimeMillis());points.put(pair); } catch (JSONException ignored) {}
+  try { JSONArray pair=new JSONArray();pair.put(p.getLatitude());pair.put(p.getLongitude());pair.put(System.currentTimeMillis());if(afterGap||afterPause)pair.put(afterGap?1:2);points.put(pair); } catch (JSONException ignored) {}
   getSharedPreferences("recovery",0).edit().putLong("started",started).putFloat("distance",(float)distance).putFloat("max",(float)maxSpeed).putLong("moving",movingMs).putString("points",points.toString()).apply();
   sendBroadcast(new Intent(UPDATE).setPackage(getPackageName()));
  }

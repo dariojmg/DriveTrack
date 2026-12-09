@@ -76,7 +76,7 @@ public class JourneyMapActivity extends Activity {
     opts.setDomStorageEnabled(false);
     opts.setAllowFileAccess(false);
     root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
-    TextView hint=new TextView(this);hint.setText("Drag to explore • Pinch to zoom");
+    TextView hint=new TextView(this);hint.setText("Drag or pinch • × gap start • ✓ resumed");
     hint.setTextSize(12);hint.setTextColor(0xffaec1ca);hint.setGravity(Gravity.CENTER);
     root.addView(hint,new LinearLayout.LayoutParams(-1,dp(34)));
 
@@ -98,7 +98,7 @@ public class JourneyMapActivity extends Activity {
       +"<body><div id='map'></div><script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script><script>"
       +"const coords="+points.toString()+";const map=L.map('map',{zoomControl:true,dragging:true,touchZoom:true,scrollWheelZoom:false});"
       +"L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);"
-      +"const route=L.polyline(coords,{color:'#11decf',weight:5}).addTo(map);"
+      +RouteGaps.JS+"const route=L.polyline(splitRoute(coords),{color:'#11decf',weight:5}).addTo(map);gapMarkers(coords,map,L.layerGroup().addTo(map));"
       +"L.circleMarker(coords[0],{color:'#00ddb3',fillColor:'#00ddb3',fillOpacity:1,radius:8}).addTo(map);"
       +"L.circleMarker(coords[coords.length-1],{color:'#ff536b',fillColor:'#ff536b',fillOpacity:1,radius:8}).addTo(map);"
       +"const bounds=route.getBounds();"
