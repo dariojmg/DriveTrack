@@ -11,6 +11,7 @@ public class TrackingService extends Service implements LocationListener {
  public static float speedAccuracy=Float.NaN;
  public static String filterMode="waiting";
  public static String gpsConfidenceNote="";
+ private final MotionFilter motion=new MotionFilter();
  private int questionableLowSpeedSamples=0;
  private int speedMismatchSamples=0;
  private int decelerationStreak=0;
@@ -39,7 +40,7 @@ public class TrackingService extends Service implements LocationListener {
   if(i!=null&&"STOP".equals(i.getAction())){finish();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}
   String action=i==null?null:i.getAction();
   if("PAUSE".equals(action)&&active&&!paused){
-   paused=true;pausedAt=System.currentTimeMillis();currentSpeed=0;filterMode="paused";last=null;lastAt=0;previousValidSpeed=-1;positionAnchor=null;positionAnchorAt=0;speedMismatchSamples=0;decelerationStreak=0;brakingGraceUntil=0;
+   paused=true;pausedAt=System.currentTimeMillis();currentSpeed=0;filterMode="paused";last=null;lastAt=0;previousValidSpeed=-1;motion.reset();positionAnchor=null;positionAnchorAt=0;speedMismatchSamples=0;decelerationStreak=0;brakingGraceUntil=0;
    try{lm.removeUpdates(this);}catch(Exception ignored){}
    updateNotification();sendBroadcast(new Intent(UPDATE).setPackage(getPackageName()));return START_STICKY;
   }
@@ -50,7 +51,7 @@ public class TrackingService extends Service implements LocationListener {
    try{lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000,0,this);}catch(SecurityException ignored){}
    sendBroadcast(new Intent(UPDATE).setPackage(getPackageName()));return START_STICKY;
   }
-  if(!active){started=System.currentTimeMillis();movingMs=0;pausedMs=0;pausedAt=0;paused=false;distance=0;maxSpeed=0;currentSpeed=0;rejectedFixes=0;lastFixTime=0;points=new JSONArray();telemetry=new JSONArray();last=null;lastAt=0;previousValidSpeed=-1;lastRawSpeed=0;speedAccuracy=Float.NaN;filterMode="acquiring";gpsConfidenceNote="";questionableLowSpeedSamples=0;speedMismatchSamples=0;positionAnchor=null;positionAnchorAt=0;positionSpeed=Double.NaN;decelerationStreak=0;brakingGraceUntil=0;speedMismatchEvents=0;active=true;getSharedPreferences("recovery",0).edit().putLong("started",started).apply();}
+  if(!active){started=System.currentTimeMillis();movingMs=0;pausedMs=0;pausedAt=0;paused=false;distance=0;maxSpeed=0;currentSpeed=0;rejectedFixes=0;lastFixTime=0;points=new JSONArray();telemetry=new JSONArray();last=null;lastAt=0;previousValidSpeed=-1;motion.reset();lastRawSpeed=0;speedAccuracy=Float.NaN;filterMode="acquiring";gpsConfidenceNote="";questionableLowSpeedSamples=0;speedMismatchSamples=0;positionAnchor=null;positionAnchorAt=0;positionSpeed=Double.NaN;decelerationStreak=0;brakingGraceUntil=0;speedMismatchEvents=0;active=true;getSharedPreferences("recovery",0).edit().putLong("started",started).apply();}
   updateNotification();
   gpsIssue="";
   try{
@@ -75,18 +76,14 @@ public class TrackingService extends Service implements LocationListener {
   boolean afterGap=lastAt>0&&now-lastAt>RouteGaps.LIMIT_MS;
   double rawSpeed=p.hasSpeed()?Math.max(0,p.getSpeed()):0;
   speedAccuracy=Build.VERSION.SDK_INT>=26&&p.hasSpeedAccuracy()?p.getSpeedAccuracyMetersPerSecond():Float.NaN;
-  if(p.hasSpeed()&&!Float.isNaN(speedAccuracy)&&speedAccuracy>5.0f){rejectedFixes++;filterMode="uncertain speed";return;}
+  boolean speedUsable=p.hasSpeed()&&Double.isFinite(rawSpeed)&&rawSpeed<=65&&(Float.isNaN(speedAccuracy)||speedAccuracy<=5.0f);
   double speed=rawSpeed;
-  if(rawSpeed>65){rejectedFixes++;return;}
-  if(afterGap){last=null;lastAt=0;previousValidSpeed=-1;positionAnchor=null;positionAnchorAt=0;positionSpeed=Double.NaN;speedMismatchSamples=0;decelerationStreak=0;brakingGraceUntil=0;}
-  if(previousValidSpeed>=0&&lastAt>0){
-   double seconds=Math.max(.2,(now-lastAt)/1000.0);
-   if(Math.abs(rawSpeed-previousValidSpeed)>Math.max(7,6*seconds)){rejectedFixes++;return;}
-  }
-  if(!p.hasSpeed()&&last!=null&&lastAt>0){
-   double seconds=(now-lastAt)/1000.0;
-   if(seconds>.2&&seconds<15)speed=Math.min(65,last.distanceTo(p)/seconds);
-  }
+  if(afterGap){last=null;lastAt=0;previousValidSpeed=-1;motion.reset();positionAnchor=null;positionAnchorAt=0;positionSpeed=Double.NaN;speedMismatchSamples=0;decelerationStreak=0;brakingGraceUntil=0;}
+  double motionDt=lastAt>0?Math.max(.2,(now-lastAt)/1000d):1;
+  double step=last==null?0:last.distanceTo(p);
+  double heading=last==null?Double.NaN:last.bearingTo(p);
+  speed=motion.update(rawSpeed,speedUsable,speedAccuracy,accuracy,step,heading,motionDt);
+  if(!speedUsable)rejectedFixes++;
   // Multi-second displacement speed may stay high during genuine braking.
   // Two plausible decreases are required; a one-off GPS collapse is insufficient.
   if(previousValidSpeed>=0&&lastAt>0){
@@ -100,8 +97,9 @@ public class TrackingService extends Service implements LocationListener {
   }
   boolean brakingGrace=brakingGraceUntil>now&&rawSpeed<=Math.max(1,previousValidSpeed);
   if(last!=null){long dt=now-lastAt;float d=last.distanceTo(p);double inferred=dt>0?d/(dt/1000.0):999;
-   if(dt>0&&dt<=RouteGaps.LIMIT_MS&&inferred<65&&d>Math.max(3,accuracy*.35)){
-    distance+=d;if(speed>0.8)movingMs+=dt;
+   if(dt>0&&dt<=RouteGaps.LIMIT_MS&&motion.moving&&!motion.held){
+    if(inferred<65&&d>Math.max(3,accuracy*.35))distance+=d;
+    if(speed>0.5)movingMs+=dt;
    }
   }
   // Compare reported GNSS speed with displacement over a wider interval, not
@@ -143,7 +141,9 @@ public class TrackingService extends Service implements LocationListener {
   gpsConfidenceNote=suspicious?"GPS speed uncertain · check vehicle speed":"";
   if(suspicious)filterMode=speedMismatchSamples>=2?"speed-position-mismatch":"low-speed-uncertain";
   else if(brakingGrace&&speed<previousValidSpeed)filterMode="braking";
-  lastRawSpeed=rawSpeed;previousValidSpeed=speed;maxSpeed=Math.max(maxSpeed,speed);
+  if(!motion.moving){currentSpeed=0;filterMode="stationary-lock";}
+  else if(motion.held){filterMode="speed-sample-held";gpsConfidenceNote="GPS speed uncertain · check vehicle speed";}
+  lastRawSpeed=rawSpeed;previousValidSpeed=speed;maxSpeed=Math.max(maxSpeed,motion.confirmedPeak);
   try{org.json.JSONArray sample=new org.json.JSONArray();
    sample.put(System.currentTimeMillis());sample.put(Math.round(rawSpeed*100.0)/100.0);
    sample.put(Math.round(currentSpeed*100.0)/100.0);sample.put(accuracy);

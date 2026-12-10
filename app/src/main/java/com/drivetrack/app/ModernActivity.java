@@ -1538,11 +1538,26 @@ public class ModernActivity extends MainActivity {
    StringBuilder s=new StringBuilder();
    if(exportType==1){
     s.append("<?xml version='1.0' encoding='UTF-8'?><gpx version='1.1' creator='DriveTrack' xmlns='http://www.topografix.com/GPX/1/1'><trk><name>DriveTrack journey</name><trkseg>");
-    for(int i=0;i<pts.length();i++){JSONArray p=pts.getJSONArray(i);s.append("<trkpt lat='").append(p.getDouble(0)).append("' lon='").append(p.getDouble(1)).append("'/>");}
+    java.text.SimpleDateFormat iso=new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US);iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+    for(int i=0;i<pts.length();i++){JSONArray p=pts.getJSONArray(i);
+     if(i>0&&RouteGaps.gap(pts.optJSONArray(i-1),p))s.append("</trkseg><trkseg>");
+     s.append("<trkpt lat='").append(p.getDouble(0)).append("' lon='").append(p.getDouble(1)).append("'>");
+     if(p.optLong(2,0)>0)s.append("<time>").append(iso.format(new java.util.Date(p.optLong(2)))).append("</time>");
+     s.append("</trkpt>");}
     s.append("</trkseg></trk></gpx>");
    }else if(exportType==2){
-    s.append("point,latitude,longitude\n");
-    for(int i=0;i<pts.length();i++){JSONArray p=pts.getJSONArray(i);s.append(i).append(',').append(p.getDouble(0)).append(',').append(p.getDouble(1)).append('\n');}
+    s.append("point,latitude,longitude,timestamp_ms,segment,gap_type,raw_mps,display_mps,horizontal_accuracy_m,speed_accuracy_mps\n");
+    String csvRaw=c.getString(c.getColumnIndexOrThrow("telemetry"));
+    JSONArray csvSamples=new JSONArray(csvRaw==null?"[]":csvRaw);
+    int segment=1,j=0;
+    for(int i=0;i<pts.length();i++){JSONArray p=pts.getJSONArray(i);long t=p.optLong(2,0);
+     boolean gap=i>0&&RouteGaps.gap(pts.optJSONArray(i-1),p);if(gap)segment++;
+     s.append(i).append(',').append(p.getDouble(0)).append(',').append(p.getDouble(1)).append(',').append(t>0?String.valueOf(t):"").append(',').append(segment).append(',').append(gap?(p.optInt(3)==2?"pause":p.optInt(3)==1?"gps":"unknown"):"");
+     while(j<csvSamples.length()){JSONArray row=csvSamples.optJSONArray(j);if(row==null||row.optLong(0,0)<=0||row.optLong(0,0)<t-100){j++;continue;}break;}
+     JSONArray row=csvSamples.optJSONArray(j);boolean match=t>0&&row!=null&&Math.abs(row.optLong(0,0)-t)<=100;
+     for(int k=1;k<=4;k++)s.append(',').append(match&&!row.isNull(k)?row.optString(k,""):"");
+     s.append('\n');
+    }
    }else{
     JSONObject trip=new JSONObject();
      trip.put("app_version",BuildConfig.VERSION_NAME);
